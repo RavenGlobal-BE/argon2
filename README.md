@@ -43,4 +43,3 @@ Check which path you got: `argon2.Accelerated` is true only for cgo+arm64 builds
 Against x/crypto, some tiny-memory parameter sets (memory 1 or 8 KiB with 4 threads) were
 failing under qemu when this was packaged; cause not yet determined. Run the tests on real
 hardware and investigate failures before relying on this.
-# argon2
