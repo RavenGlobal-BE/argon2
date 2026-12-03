@@ -1,50 +1,90 @@
 # argon2
 
-Drop-in `Key` / `IDKey` (same signatures as golang.org/x/crypto/argon2) that call the
-Argon2 reference C code through cgo, with the block function written in ARMv8 NEON.
-On anything that is not `cgo && arm64` (or with `-tags purego`) it forwards to x/crypto.
+A drop-in replacement for `Key` and `IDKey` from `golang.org/x/crypto/argon2` that is
+**1.3x-1.7x faster on ARM64** (measured on an Apple M2). It calls the Argon2 reference C
+implementation through cgo, with the block function written in ARMv8 NEON. On every other
+platform it forwards to `golang.org/x/crypto/argon2`, so the same import works everywhere and
+produces byte-for-byte identical hashes.
 
-## Credits and license
+## Install
 
-The C implementation is the Argon2 reference implementation by Daniel Dinu, Dmitry Khovratovich,
-Jean-Philippe Aumasson and Samuel Neves: https://github.com/P-H-C/phc-winner-argon2
-(vendored at commit `f57e61e19229e23c4445b85494dbf7c07de721cb`, see `vendor.sh`).
-It is dual-licensed CC0 1.0 / Apache 2.0; the license text is in `csrc/LICENSE`. Our changes to it
-are listed under "Changes to the upstream C code" below.
+```sh
+go get github.com/RavenGlobal-BE/argon2@v0.59.0
+```
 
-## Build it yourself
+Requires Go 1.26 or newer. If the repository is private, set `GOPRIVATE=github.com/RavenGlobal-BE/*`
+on every machine and CI runner that fetches it.
 
-Needs: Go >= 1.23, a C compiler (clang or gcc), CGO_ENABLED=1.
+## Use it in your Go project
 
-    go mod tidy                 # fetches golang.org/x/crypto, creates go.sum
-    go test -v ./...            # compares against x/crypto - MUST pass before use
-    go test -bench IDKey ./...  # NEON vs pure Go
-    go test -bench IDKey -tags argon2ref ./...   # portable C instead of NEON (A/B)
+Replace the import of `golang.org/x/crypto/argon2` with this package. The package is also named
+`argon2`, so the rest of your code does not change:
 
-Native build on Apple Silicon / Linux arm64: nothing special, `go build` is enough
-(Apple Silicon: `xcode-select --install` for clang).
+```go
+// before
+import "golang.org/x/crypto/argon2"
 
-Cross-compile from x86 Linux:
+// after
+import "github.com/RavenGlobal-BE/argon2"
+```
 
-    sudo apt install gcc-aarch64-linux-gnu qemu-user libc6-dev-arm64-cross
-    GOOS=linux GOARCH=arm64 CGO_ENABLED=1 CC=aarch64-linux-gnu-gcc go build ./...
-    GOARCH=arm64 CGO_ENABLED=1 CC=aarch64-linux-gnu-gcc go test -c -o neon.test .
-    QEMU_LD_PREFIX=/usr/aarch64-linux-gnu qemu-aarch64 ./neon.test -test.v
+Complete example:
 
-(qemu proves correctness only; its timings mean nothing.)
+```go
+package main
 
-Check which path you got: `argon2.Accelerated` is true only for cgo+arm64 builds.
+import (
+	"crypto/rand"
+	"crypto/subtle"
+	"fmt"
 
-## How it fits together
+	"github.com/RavenGlobal-BE/argon2"
+)
 
-- `argon2_arm64_cgo.go`   cgo wrapper -> argon2_hash() from the C library (build: cgo && arm64 && !purego)
-- `argon2_fallback.go`    forwards to x/crypto otherwise
-- `argon2_forceref.go`    `-tags argon2ref`: defines ARGON2_FORCE_REF to disable NEON
-- `unity_arm64.c`         one translation unit that #includes csrc/*.c (cgo only compiles .c files
-                          in the package dir). Picks csrc/opt_neon.c if __ARM_NEON, else csrc/ref.c
-- `csrc/opt_neon_head.c` fill_block() in NEON; `./vendor.sh` appends the rest of upstream ref.c to make csrc/opt_neon.c
-- `csrc/blake2/blamka-round-neon.h`  the BlaMka round on 8 x uint64x2_t registers
-- `csrc/` rest            upstream phc-winner-argon2, refreshed with `./vendor.sh` (pinned commit)
+func main() {
+	salt := make([]byte, 16)
+	if _, err := rand.Read(salt); err != nil {
+		panic(err)
+	}
+
+	// Argon2id: time=3 passes, memory=64 MiB (the value is in KiB), threads=2, 32-byte key.
+	hash := argon2.IDKey([]byte("correct horse battery staple"), salt, 3, 64*1024, 2, 32)
+
+	// To verify, derive again with the same salt and parameters and compare in constant time.
+	again := argon2.IDKey([]byte("correct horse battery staple"), salt, 3, 64*1024, 2, 32)
+	fmt.Println(subtle.ConstantTimeCompare(hash, again) == 1) // true
+}
+```
+
+- `IDKey` is Argon2id (recommended for passwords), `Key` is Argon2i. Both use Argon2 version 1.3
+  and take the same arguments as in `x/crypto`: `(password, salt, time, memory, threads, keyLen)`.
+- Like `x/crypto`, they panic on invalid parameters (`time < 1`, `threads < 1`, `keyLen < 1`).
+- **Existing hashes keep working.** Output is identical to `x/crypto` for the same inputs, so hashes
+  you already stored still verify and you do not need to rehash anything.
+- If you also use `golang.org/x/crypto/argon2` in the same file, give one of the imports an alias,
+  for example `xargon2 "golang.org/x/crypto/argon2"`.
+
+## Which implementation do I get?
+
+| Build | Implementation |
+|---|---|
+| `GOARCH=arm64` with cgo (the default for native builds with a C compiler) | C reference code with NEON |
+| anything else (amd64, `CGO_ENABLED=0`, or `-tags purego`) | `golang.org/x/crypto/argon2` |
+
+`argon2.Accelerated` is `true` only in the first case, so you can log it at startup.
+
+On ARM64 with cgo the build needs a C compiler (clang or gcc):
+
+- Official `golang:` Docker images (Debian) include gcc. On Alpine, run `apk add build-base`.
+- Cross-compiling for ARM64 from another machine needs a cross compiler, for example
+  `CGO_ENABLED=1 GOOS=linux GOARCH=arm64 CC=aarch64-linux-gnu-gcc go build`.
+- To avoid cgo entirely, build with `CGO_ENABLED=0` or `-tags purego`.
+
+## Versioning
+
+Release tags mirror the `golang.org/x/crypto` release this module was tested against: `v0.59.0`
+was tested against `x/crypto` v0.59.0. A fix to this package's own code between `x/crypto`
+releases gets a patch bump (for example `v0.59.1`).
 
 ## Benchmarks
 
@@ -91,3 +131,33 @@ hashes keep verifying. Tested against x/crypto v0.59.0 on an Apple M2 and under 
   up; the C code already does the same after validation;
 - builds `csrc/opt_neon.c` from `csrc/opt_neon_head.c` (our NEON `fill_block`) plus the
   unchanged tail of upstream `ref.c`.
+## Credits and license
+
+The C implementation is the Argon2 reference implementation by Daniel Dinu, Dmitry Khovratovich,
+Jean-Philippe Aumasson and Samuel Neves: https://github.com/P-H-C/phc-winner-argon2
+(vendored at commit `f57e61e19229e23c4445b85494dbf7c07de721cb`, see `vendor.sh`).
+It is dual-licensed CC0 1.0 / Apache 2.0; the license text is in `csrc/LICENSE`. Our changes to it
+are listed under "Changes to the upstream C code" below.
+
+## Building and testing from source
+
+Needs: Go >= 1.23, a C compiler (clang or gcc), CGO_ENABLED=1.
+
+    go mod tidy                 # fetches golang.org/x/crypto, creates go.sum
+    go test -v ./...            # compares against x/crypto - MUST pass before use
+    go test -bench IDKey ./...  # NEON vs pure Go
+    go test -bench IDKey -tags argon2ref ./...   # portable C instead of NEON (A/B)
+
+Native build on Apple Silicon / Linux arm64: nothing special, `go build` is enough
+(Apple Silicon: `xcode-select --install` for clang).
+
+Cross-compile from x86 Linux:
+
+    sudo apt install gcc-aarch64-linux-gnu qemu-user libc6-dev-arm64-cross
+    GOOS=linux GOARCH=arm64 CGO_ENABLED=1 CC=aarch64-linux-gnu-gcc go build ./...
+    GOARCH=arm64 CGO_ENABLED=1 CC=aarch64-linux-gnu-gcc go test -c -o neon.test .
+    QEMU_LD_PREFIX=/usr/aarch64-linux-gnu qemu-aarch64 ./neon.test -test.v
+
+(qemu proves correctness only; its timings mean nothing.)
+
+Check which path you got: `argon2.Accelerated` is true only for cgo+arm64 builds.
