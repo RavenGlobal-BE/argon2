@@ -1,0 +1,15 @@
+version: 2
+updates:
+  # Opens a pull request when golang.org/x/crypto (or x/sys) publishes a new release.
+  - package-ecosystem: "gomod"
+    directory: "/"
+    schedule:
+      interval: "daily"
+    allow:
+      - dependency-name: "golang.org/x/*"
+    groups:
+      x-modules:
+        patterns:
+          - "golang.org/x/*"
+    commit-message:
+      prefix: "deps"
