@@ -9,7 +9,7 @@ produces byte-for-byte identical hashes.
 ## Install
 
 ```sh
-go get github.com/RavenGlobal-BE/argon2@v0.59.0
+go get github.com/RavenGlobal-BE/argon2@v0.60.0
 ```
 
 Requires Go 1.26 or newer. If the repository is private, set `GOPRIVATE=github.com/RavenGlobal-BE/*`
@@ -82,9 +82,9 @@ On ARM64 with cgo the build needs a C compiler (clang or gcc):
 
 ## Versioning
 
-Release tags mirror the `golang.org/x/crypto` release this module was tested against: `v0.59.0`
-was tested against `x/crypto` v0.59.0. A fix to this package's own code between `x/crypto`
-releases gets a patch bump (for example `v0.59.1`).
+Release tags mirror the `golang.org/x/crypto` release this module was tested against: `v0.60.0`
+was tested against `x/crypto` v0.60.0. A fix to this package's own code between `x/crypto`
+releases gets a patch bump (for example `v0.60.1`).
 
 ## Benchmarks
 
@@ -118,7 +118,7 @@ What to take from this:
 `go test ./...` compares `Key` and `IDKey` against `golang.org/x/crypto/argon2` for many
 combinations of time, memory (including values below 8 KiB per thread), threads, output
 length, and empty/long passwords and salts. Outputs are byte-for-byte identical, so existing
-hashes keep verifying. Tested against x/crypto v0.59.0 on an Apple M2 and under qemu arm64.
+hashes keep verifying. Tested against x/crypto v0.60.0 on an Apple M2 and under qemu arm64.
 
 ## Changes to the upstream C code
 
